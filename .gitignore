@@ -1,0 +1,16 @@
+# Task book: private operational instructions, never published
+D1-GORM-Cloud-Validation-Prompt.md
+
+# Private run state: resource manifests, credentials, checkpoints
+state/
+.env
+.env.*
+*.token
+.secrets/
+
+# Tool noise
+node_modules/
+.wrangler/
+tmp/
+*.log
+results/**/raw/

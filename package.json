@@ -1,0 +1,8 @@
+{
+  "name": "pgd1-tooling",
+  "private": true,
+  "description": "Locked tooling for the pgd1 research harness",
+  "devDependencies": {
+    "wrangler": "4.176.0"
+  }
+}
