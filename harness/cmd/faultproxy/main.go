@@ -22,7 +22,8 @@ func main() {
 	flag.Parse()
 
 	var fired atomic.Bool
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	// Honor the ambient proxy env: the upstream may only be reachable through it.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyFromEnvironment}}
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)

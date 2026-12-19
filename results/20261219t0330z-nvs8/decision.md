@@ -1,51 +1,76 @@
-# Decision (conditional on Worker transport not being reachable from this host)
+# Decision
 
-**推荐（条件性）：A（cnb.cool/114514n/D1Driver v0.4.0，MIT）+ Repository 封装（业务层拿不到 `*gorm.DB`、禁用 `db.Transaction`、多写走 `d1sql.Client.Batch`）+ 显式迁移；主键全部 TEXT，业务数值限制在 2^53 内；D1 只承载 Demo 的低频 CRUD，签约后迁回 PostgreSQL。B（go-d1）保留为对照；C 无许可证不采用；不做 pgd1 代理或 Wire Protocol。**
+**采用 A（`cnb.cool/114514n/D1Driver` v0.4.0，MIT）做 D1 驱动，并配一层 Repository 封装：业务层拿不到 `*gorm.DB`，禁用 `db.Transaction`，原子多写走 `d1sql.Client.Batch`，主键用 TEXT，业务数值限制在 2^53 内。D1 只承载 Demo 的低频 CRUD；签约后回到 PostgreSQL。B（go-d1）留作对照，不选；C（intmian）无许可证，不采用；不做 pgd1 代理或 PG Wire Protocol。**
 
-证据边界：T2A（Go → REST → 真实 D1）、F13、F14 已在真实 Cloudflare 完成。T1/T2B 已成功部署，但本机网络无法访问任何 `*.workers.dev`（DNS 被污染为异常 IPv6，强制 IP、DoH 均失败），所以 Worker 入口的远程功能与时延未验证；T3 未做。结论因此是条件推荐。
+证据已覆盖 T0/P、T1、T2A、T2B 四条真实链路；T3（Containers）未做：`wrangler containers list` 在当前 Token 下返回 Authentication error，属权限/资格缺口，不是代码问题。
 
 ## 实际跑到哪
 
-| 编号 | 路径 | 状态 | 证据 |
+| 编号 | 路径 | 结果 | 证据 |
 |---|---|---|---|
-| T0 | Go → PostgreSQL 16 | 14 PASS, 2 SKIP | cases-baseline-pg.jsonl |
-| T1 | Worker → 原生 Binding → D1 | 已部署，BLOCKED：本机 `*.workers.dev` 不可达（t1-dns.txt）；本地 workerd 已验证 Worker 逻辑 | workers-before-cleanup.json |
-| T2A | Go(A v0.4.0 REST) → 真实 D1 | 12 PASS；F05/TX1/TX2 FAIL；F13 单独 PASS | cases-A-d1driver-remote.jsonl, cases-A-remote-f13.jsonl |
-| T2B | Go(B) → 加固代理 → 真实 D1 | 代理已部署；BLOCKED，同一 workers.dev 不可达；协议在本地 shim 上已全量验证 | cases-B-go-d1-local.jsonl |
-| T3 | 容器 | 未做（网络 + 容器资格） | — |
-| P | 真实 D1 导出 → PostgreSQL | 3 预约 + 2 律师逐行一致，F09 重跑 PASS | remote-d1-dump.jsonl, cases-pg-after-remote-migration.jsonl |
-| 非ce | wrangler --remote 写 → 驱动读；驱动写 → wrangler 读 | 双向 true | 见下方 |
-| 隔离 | A/B 同名键 | A=0 行，B=1 行 | 见下方 |
+| T0 | Go → PostgreSQL 16 | 14 PASS，2 SKIP（TX4 为 D1 专有，F13 需故障注入） | `cases-baseline-pg.jsonl` |
+| T1 | Go 客户端 → 已部署 Worker → 原生 `env.DB` Binding → 真实 D1 | 交叉写入/读回 4 项全 true，未授权访问 401 | `remote-nonce.jsonl` |
+| T2A | Go → A 驱动 REST → 真实 D1 | 12 PASS；F05/TX1/TX2 FAIL；F13 单独 PASS | `cases-A-d1driver-remote.jsonl`、`cases-A-remote-f13.jsonl` |
+| T2B | Go → B 驱动 → 加固代理 Worker → Binding → 真实 D1 | 11 PASS；F04/F05/F07 FAIL；TX4 UNSUPPORTED；F13 单独 PASS | `cases-B-go-d1-remote.jsonl`、`cases-B-remote-f13.jsonl` |
+| T3 | 容器链路 | 未做：Token 无 Containers 权限 | — |
+| P | 真实 D1 → PostgreSQL，重跑业务 | 3 预约 + 2 律师逐字段一致；F09 在 PG 上重跑 PASS | `d1-dump-remote.jsonl`、`cases-pg-after-migration.jsonl` |
 
-双向 nonce 与隔离的原始输出（本次运行）：`wrangler_write_driver_read ok=true`、`driver_write_wrangler_read ok=true`、`isolation a_rows=0 b_rows=1`。
+交叉验证（同一次运行，全部 `ok:true`）：`wrangler 写 → T1 Binding 读`、`T1 写 → wrangler 读`、
+`T2A 驱动写 → wrangler 读`、`T2B 代理写 → wrangler 读`；隔离 A 看不到 B 的键（0/1）、B 看不到 A 的键（0/1）；
+无 Token 访问 T1 返回 401。
 
 ## 三个最影响选型的发现
 
-1. **A 的事务静默不回滚**（TX1/TX2，本地与真实 D1 都失败）：`db.Transaction` 闭包插入后返回错误，行仍在；d1sql/conn.go 的 Commit/Rollback 都是 nil。原版不得直接进模板。A 的 `Client.Batch` 在真实 D1 上原子（TX4 PASS）。
-2. **超过 2^53 的整数在真实 D1 上丢精度**（F05 远程 FAIL）：2^53+1 读回 2^53，MaxInt64 无法转回 int64；B 在绑定阶段显式拒绝。
-3. **约束错误无法映射成业务错误码**：A 只有主键重复映射为 gorm.ErrDuplicatedKey；B 经代理全部变成 “unexpected status code: 500”。业务只能依赖 RETURNING/影响行数。
+1. **A 的事务是静默空操作**（TX1/TX2，本地与真实 D1 一致失败）：`db.Transaction` 里插入后返回错误，函数报错但行仍在；`d1sql` 的 `Commit`/`Rollback` 都返回 nil。按硬条件，原版不得直接进业务模板。A 的 `Client.Batch` 在真实 D1 上原子（TX4 PASS：零行 UPDATE 不阻断后续 INSERT，且整批提交）。B 的 `Begin/BeginTx` 直接返回错误（TX1/TX2 PASS，安全拒绝）。最小修复：让 A 的 `BeginTx` 也直接报错，业务多写走 Batch。
+2. **超过 2^53 的整数在真实 D1 上丢精度**（F05，A/B 都 FAIL，原因不同）：A 静默舍入（2^53+1 → 2^53，MaxInt64 无法转回 int64）；B 在绑定阶段显式拒绝。两者都不能存 2^53 以上的整数，必须用 TEXT 或限幅——静默舍入比拒绝更危险。
+3. **约束错误无法映射成业务错误码**：A 只有主键重复映射为 `gorm.ErrDuplicatedKey`，唯一/外键/NOT NULL 退化为带 SQL 文本的驱动错误；B 经代理全部塌缩成 `unexpected status code: 500`（F07 FAIL）。业务只能依赖 `RETURNING`/影响行数判断冲突，不能依赖错误类型。
 
-补充：本地 50 并发抢号 1 成功 49 冲突；同键并发重试与“提交成功但响应丢失后重试”都只留 1 行（F13 远程 PASS）；真实 D1 数据导入 PG 后逐字段一致。D1 本地还拒绝 `sqlite_version()`（not authorized to use function），已改用 `SELECT 1`。
+补充：50 并发抢同一时段，本地 D1 上 1 成功 49 冲突；同一幂等键并发重试只留 1 行；「提交成功但响应丢失」后同键重试仍只留 1 行（F13 在 T2A 与 T2B 上都 PASS）。
 
-## 时延
+## 时延（同一台测试机，均经宿主 HTTP 代理）
 
-- 真实 D1 REST `/raw` 单条 SELECT：n=20，p50 757 ms，p95 1648 ms，max 1897 ms（benchmarks.csv）。
-- 业务用例：F01 779 ms、F03 4072 ms、F09 6941 ms、F06 8869 ms（多次往返）。
-- 本地 workerd 原生 Binding 的 /active：n=20，p50 21.7 ms，p95 34.0 ms（仅证明本地引擎，不代表边缘）。
-- 以 800 ms 暖请求 p95 目标衡量，本机经 REST 到 D1 不达标；容器同区路径尚未测。
+| 路径 | 操作 | n | p50 | p95 | max |
+|---|---|---|---|---|---|
+| T1 | /healthz（不碰库） | 30 | 709.6 | 738.8 | 743.7 |
+| T1 | /active（Binding 索引读） | 30 | 879.4 | 926.3 | 944.8 |
+| T1 | /control get（Binding 读） | 30 | 876.0 | 913.2 | 919.4 |
+| T2A | /raw `SELECT 1` | 30 | 1307.4 | 1333.8 | 1359.6 |
+| T2A | /raw 索引计数 | 30 | 1299.6 | 1350.7 | 1415.5 |
 
-## 成本
+解读：
+- `/healthz` 710 ms 是本机到 Cloudflare 的网络下限，D1 查询只在此之上加约 170 ms。
+- T2A 走 `api.cloudflare.com` 管理 API，比 `workers.dev` 边缘路径每请求多约 420 ms；这是传输路径差异，不能单独归因于驱动。
+- 以「暖请求 p95 < 800 ms」为目标，本机测试点的 `/healthz` 已 739 ms，Binding 读 926 ms，REST 1.3 s——**从中国大陆网络出发，任何路径都达不到 800 ms**，瓶颈在网络位置而非驱动或 ORM。
+- 未测：冷启动（T3）、同区域对照、n=100 的 p99。
 
-见 costs.md / costs.csv：轻量 10/30 项目 $5/月，100 项目约 $5.97/月；重度 100 项目约 $20.86/月；单容器 24/7 轮询约 $12.60 叠加。本轮未读取账单，实耗未知。
+## 评分（仅 A 与 B 之间，未测项记 NA，不按通过计）
+
+| 维度 | 权重 | A v0.4.0 | B v0.0.14 |
+|---|---|---|---|
+| 业务与边界正确性 | 30 | 16（3/5：事务需围栏、错误翻译不全） | 20（4/5：安全拒绝且 Batch 缺失） |
+| PG 可迁移性 | 20 | 12（3/5） | 8（2/5：time 与 Batch 缺口） |
+| 真实容器链路与运维 | 15 | NA | NA |
+| 时延与稳定性 | 15 | 6（2/5：REST 1.3 s） | 7（两者同量级） |
+| 维护与许可证 | 10 | 8（MIT、活跃、自带迁移器） | 6（BSD-3、beta、需自建代理） |
+| 成本可预测性 | 10 | 8 | 8 |
+| **合计（不含 NA）** | 90 | **50** | **49** |
+
+两者总分差 1 分，按 7.3「差距 ≤5 时选依赖更轻的」：A 是直接依赖 + Repository 封装，无需自建代理、无 proxy 证书与身份层，故选 A。B 的 500 错误塌缩需要改代理协议才能修，成本高于收益。
 
 ## 首选与退路
 
-- 首选：A + Repository 封装 + Batch；主键 TEXT；错误按文本映射；合并往返。退出条件：T1 同 SQL 结果不一致、Batch 覆盖不了原子写、或容器同区 p95 仍超 800 ms。
-- 退路：单个常驻 PostgreSQL（容器或低价托管），多项目共享；Go 代码零改动，事务/约束/错误/迁移全部恢复 PG 语义。
-- 不做 pgd1：真实用到的原生 SQL 只有建表、抢号、取消、幂等查询四种形状；没有多个不可改的 PG 客户端。
+**首选（D1 演示）**：A + Repository 封装 + 显式迁移。
+- 落地清单：`SkipDefaultTransaction: true`；只暴露 Repository 方法（无 `*gorm.DB`）；`Transaction` 通过接口隔离并在封装层直接报错；多写用 `d1sql.Client.Batch`；主键 TEXT；数值字段加 `<= 2^53` 校验；冲突判定只看 `RETURNING` 与 `RowsAffected`；错误按 SQLite 文本映射成业务码。
+- 退出条件：T3 同区 p95 仍 > 800 ms；Batch 覆盖不了某个业务原子写；或某业务需要行锁/`FOR UPDATE`/`SERIALIZABLE`。
 
-## 远程最小缺口
+**退路（更稳）**：一个常驻 PostgreSQL（容器或低价托管），多 Demo 共用实例、按 schema 或库隔离。Go 代码零改动，事务、约束、错误类型、迁移全部回到 PG 语义。成本对比：Neon Launch 按 `$0.106/CU-hour`、最低无月费；PlanetScale PS-5 单节点 `$5/月`。轻量 Demo 场景下与 Cloudflare 的 `$5/月` 同量级，但省掉了驱动适配与事务围栏。
 
-1. 从可访问 `*.workers.dev` 的网络（或给 Worker 绑定已授权域名）复测 T1/T2B：部署命令已固化，`scripts/provision.sh` 可重放。
-2. Containers 资格与镜像推送，之后按 T3 模板测冷启动与隔离。
-3. 若继续二开：先补 T1 对照，再决定 10 行 fork（BeginTx 直接报错）还是仅 Repository 封装。
+**pgd1 是否值得做**：不值得作为完整代理。真实用到的原生 SQL 只有建表、抢号、取消、幂等查询四种形状，GORM 覆盖其余；本轮没有出现「多个无法修改的 PG 客户端」，PG Wire Protocol 没有需求依据。若将来出现 5 个以上可等价改写的固定 SQL 模式，再考虑 AST 子集翻译，并且必须先列支持列表、未知语法直接报错。
+
+## 投入二开的最小变更方案（仅当需要）
+
+仓库 `cnb.cool/114514n/D1Driver`，基线 v0.4.0，MIT。
+1. 提交一：在 `d1sql/conn.go` 的 `BeginTx` 返回 `errors.New("d1: interactive transactions are not supported; use Client.Batch")`，并补一个失败测试复现 TX1/TX2。
+2. 提交二：`dialector.Translate` 补齐 UNIQUE/FOREIGN KEY/NOT NULL/CHECK 的映射，用 F07 的六类约束做回归。
+3. 提交三：`Config` 增加 `MaxSafeInt` 校验，超范围在绑定阶段返回错误而不是交给 JSON 信道。
+工作量约 1–2 人日，回归集就是本仓库的 F01–F13。

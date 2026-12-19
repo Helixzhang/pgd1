@@ -25,5 +25,23 @@ See `costs.csv`. Headlines:
 
 - CPU is billed on active use; without per-session CPU samples the model uses the 1/16 vCPU ceiling, so CPU cost is an upper bound.
 - Concurrency: one instance per project is assumed; overlapping projects on one instance need the union of active windows, not the sum.
-- Neon free-tier and PlanetScale Postgres prices were NOT verified in this run (the Neon page timed out); the fallback comparison is therefore UNVERIFIED.
+- Neon and PlanetScale prices were retrieved on 2026-12-19 and are reflected in the fallback section below.
 - $5 is a minimum subscription, not a cap: D1 rows written, DO duration and Containers CPU can exceed it under load.
+
+
+## PostgreSQL fallback, now with verified prices
+
+| Option | Price | Included | Fit for the demo model |
+|---|---|---|---|
+| Neon Free | $0 | 100 projects, 100 CU-hours each, 1 GB storage each, 20 GB total, scale-to-zero after 5 min | 10/30/100 light demos fit at $0; cold resume adds a few hundred ms to the first query |
+| Neon Launch | $0.106/CU-hour, $0.35/GB-month, no monthly minimum | pay as you go | 100 light demos ≈ 58 CU-hours ≈ **$6.18** compute + ~$0.35 storage ≈ **$6.5/month** |
+| PlanetScale Postgres PS-5 | $5/month single node | 10 GB disk per cluster | one shared instance for all demos ≈ **$5/month** |
+
+For the light model (4 sessions × 35 min, 0.25 CU), the PostgreSQL fallback costs the same order as
+Cloudflare ($5–6.5 vs $5.0–6.0 per month for 10–100 demos), while keeping real transactions, row locks,
+typed errors and zero driver adaptation. The Cloudflare route pays for edge proximity and per-project
+isolation, not for lower cash cost.
+
+Caveats: Neon free-tier eligibility and the exact CU draw of a demo are estimates, not measurements from
+this run; PlanetScale prices exclude egress and backups beyond the included allowance.
+
