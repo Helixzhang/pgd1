@@ -159,12 +159,33 @@ export class ContainerApp extends DurableObject<Env> {
   }
 }
 
+// The mini-program's H5 target and uni-app's browser dev server are different
+// origins from this Worker. Auth is a bearer header (never a cookie), so an open
+// origin is the right policy and no credentials are allowed.
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET,POST,OPTIONS",
+  "access-control-allow-headers": "authorization,content-type,idempotency-key",
+  "access-control-max-age": "86400",
+};
+
+function withCors(response: Response): Response {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(CORS)) headers.set(name, value);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     // The container authenticates every data route itself from APP_TOKENS; this
     // Worker adds no second auth layer, so the deployed contract is exactly the
     // one scripts/backend-smoke.sh asserts locally.
     const stub = env.CONTAINER_APP.get(env.CONTAINER_APP.idFromName("pgd1-app"));
-    return stub.fetch(request);
+    return withCors(await stub.fetch(request));
   },
 };

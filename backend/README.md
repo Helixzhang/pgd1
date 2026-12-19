@@ -57,10 +57,11 @@ APP_TOKENS="dev-token:u-a" ../bin/pgd1-api
 |---|---|---|
 | `GET /healthz` | 进程存活 | — |
 | `GET /readyz` | 后端可达,回 `backend` 名 | 503 `DB_UNAVAILABLE` |
-| `GET /v1/lawyers` | 可选 `firm_id` | — |
+| `GET /v1/lawyers` | 可选 `firm_id`;每行带 `next_start_ms`(未来 7 天首个空位,0 = 约满) | — |
 | `GET /v1/slots?lawyer_id=&date=YYYY-MM-DD` | 时段网格 `free/taken/past` | 400 `INVALID_REQUEST` `DATE_OUT_OF_RANGE`,404 `LAWYER_NOT_FOUND` |
+| `GET /v1/slots/summary?days=7` | 聚合:律师数、单时段分钟数、未来 N 天总空位数(1..`BOOK_WINDOW_DAYS`) | 400 `INVALID_REQUEST` |
 | `GET /v1/appointments` | 自己的预约;默认只返回 `confirmed`,`status=all` 全量,`limit=1..100` | 400 `INVALID_REQUEST` |
-| `POST /v1/appointments` | 需 `Idempotency-Key`;201 booked / 200 replay(`Idempotent-Replay: true`) | 400 `INVALID_JSON` `INVALID_REQUEST`,404 `LAWYER_NOT_FOUND`,409 `SLOT_TAKEN` `IDEMPOTENT_CONFLICT` |
+| `POST /v1/appointments` | 需 `Idempotency-Key`;`mode` 取 `onsite`/`online`(缺省 `onsite`);201 booked / 200 replay(`Idempotent-Replay: true`) | 400 `INVALID_JSON` `INVALID_REQUEST`,404 `LAWYER_NOT_FOUND`,409 `SLOT_TAKEN` `IDEMPOTENT_CONFLICT` |
 | `POST /v1/appointments/{id}/cancel` | 条件 UPDATE;重复取消 200 且 `idempotent:true` | 404 `NOT_FOUND`(不存在或不属于当前用户) |
 
 服务端故障一律 500 `INTERNAL`,原因只进日志。每个请求有 10s 上下文上限,
@@ -107,6 +108,7 @@ client --https--> Worker --DurableObject--> container :8080 (这个 Go 服务)
 ```bash
 ./scripts/backend-cloud.sh deploy    # 建 D1(apac)、构建镜像、部署、跑同一套断言
 ./scripts/backend-cloud.sh verify    # 只重跑断言(会先清空预约表)
+./scripts/backend-cloud.sh reset     # 删干净再部署:schema 变了就走这条
 ./scripts/backend-cloud.sh cleanup   # 删 Worker、容器应用、D1
 ```
 
@@ -117,6 +119,27 @@ client --https--> Worker --DurableObject--> container :8080 (这个 Go 服务)
 - 应用令牌只有一处定义:`scripts/lib/backend-tokens.sh`,本地与云端用同一组 principal。
 - 成本:一个 Lite 容器 0.0625 vCPU / 256 MiB,`INACTIVITY_MS=30000` 后自动休眠,
   按秒计费;不删就一直留在账户里,收尾用 `cleanup`。
+- 演示库不做原地 ALTER:`migrations/*.sql` 只在表不存在时建表。改 schema 后必须
+  `reset`(删 Worker/容器/D1 再部署),否则旧表缺列。数据是演示数据,重建是预期的。
+- H5 与浏览器调试是跨域请求:Worker 默认入口回 `OPTIONS` 并给所有响应加 CORS 头,
+  鉴权用 Bearer(不用 cookie),所以允许 `*`。小程序端不走 CORS,但也在同一份代码里。
+
+## 小程序接入
+
+`lsyy`(uni-app)通过 `VITE_API_BASE_URL` + `VITE_API_TOKEN` 指向这里,
+律师名册/时段/预约/取消全部走上面这组端点:
+
+| 小程序调用 | 后端 |
+|---|---|
+| 律师列表、详情 | `GET /v1/lawyers`(展示字段仍在 `src/mock/*`,按 id 合并) |
+| 时段网格 | `GET /v1/slots` 每天一次,7 天并行 |
+| 首页"本周号源"等统计 | `GET /v1/slots/summary?days=7` |
+| 提交预约 | `POST /v1/appointments`(客户端生成 `mp-<slotId>-<ms>` 幂等键) |
+| 我的预约 / 取消 | `GET /v1/appointments?status=all` / `POST .../cancel` |
+
+名册的 id 是两边的连接键:`migrations/seed.sql` 与 `lsyy/src/mock/lawyers.ts`
+必须同一批 id、同一批 firm_id。`deploy` 会把小程序需要的那两行写进
+`state/miniprogram.env`(私有),复制到 `lsyy/.env.local` 即可构建。
 
 ## 验证
 

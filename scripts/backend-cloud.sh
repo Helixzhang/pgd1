@@ -5,6 +5,7 @@
 #
 #   scripts/backend-cloud.sh deploy    # build, deploy, verify
 #   scripts/backend-cloud.sh verify    # rerun the assertions only
+#   scripts/backend-cloud.sh reset     # delete everything, then deploy (schema change)
 #   scripts/backend-cloud.sh cleanup   # delete worker, container app, D1
 #
 # Cloud run: needs the Workers Paid plan for Containers, and
@@ -24,8 +25,8 @@ REC="$STATE/backend-cloud.json"
 GO=${GO:-$HOME/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/bin/go}
 
 case "${1:-deploy}" in
-  deploy | verify | cleanup) ;;
-  *) die "usage: $0 [deploy|verify|cleanup]" ;;
+  deploy | verify | reset | cleanup) ;;
+  *) die "usage: $0 [deploy|verify|reset|cleanup]" ;;
 esac
 ACTION=${1:-deploy}
 
@@ -101,12 +102,16 @@ secret_once() { # name
 }
 
 deploy() {
-  local uuid app url out rc d1_token
+  local uuid app url out rc d1_token mp_token app_tokens
   uuid=$(ensure_d1)
   echo "== d1 $DB uuid=$uuid"
   build_image
   write_config "$uuid"
   d1_token=$(secret_once BACKEND_D1_TOKEN)
+  # The mini-program gets its own principal, so a demo run in the app and a
+  # smoke run never see each other's appointments.
+  mp_token=$(secret_once MP_TOKEN)
+  app_tokens="$APP_TOKENS_SPEC,$mp_token:u-mp"
 
   echo "== deploy $WORKER"
   set +e
@@ -119,7 +124,7 @@ deploy() {
   [ -n "$url" ] || { tail -30 "$STATE/deploy-backend.log"; die "no worker URL in deploy output"; }
 
   # Secrets reach the container through the Durable Object's env at start().
-  printf '%s' "$APP_TOKENS_SPEC" | "${WRANGLER[@]}" secret put APP_TOKENS --config "$CFG" >/dev/null
+  printf '%s' "$app_tokens" | "${WRANGLER[@]}" secret put APP_TOKENS --config "$CFG" >/dev/null
   printf '%s' "$d1_token" | "${WRANGLER[@]}" secret put D1_GATEWAY_TOKEN --config "$CFG" >/dev/null
 
   # wrangler derives the application name from the worker name.
@@ -127,7 +132,10 @@ deploy() {
   jq -n --arg w "$WORKER" --arg db "$DB" --arg u "$uuid" --arg url "$url" --arg app "$app" \
     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{backend:{worker:$w,url:$url,d1_name:$db,d1_uuid:$u,container_id:$app,deployed_at:$ts}}' >"$REC"
-  echo "== deployed $url"
+  # What the mini-program needs, in its own file so nothing has to be copied by
+  # hand. state/ is private and gitignored.
+  printf 'VITE_API_BASE_URL=%s\nVITE_API_TOKEN=%s\n' "$url" "$mp_token" >"$STATE/miniprogram.env"
+  echo "== deployed $url (mini-program env: $STATE/miniprogram.env)"
   verify
 }
 
@@ -177,5 +185,11 @@ cleanup() {
 case "$ACTION" in
   deploy) deploy ;;
   verify) verify ;;
+  # The demo database has no in-place ALTER: a schema change is applied by
+  # creating it again. That also re-seeds the roster the app expects.
+  reset)
+    cleanup
+    deploy
+    ;;
   cleanup) cleanup ;;
 esac

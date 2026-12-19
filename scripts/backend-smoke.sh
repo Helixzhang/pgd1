@@ -172,43 +172,53 @@ check "healthz answers" 200 "$(call GET /healthz - '-')"
 call GET /readyz - '-' >/dev/null
 check "readyz reports the backend" "$TARGET" "$(jqv .data.backend)"
 check "lawyers require a token" 401 "$(call GET /v1/lawyers - '-' )"
-check "lawyers list is seeded" 3 "$(call GET /v1/lawyers >/dev/null; jqv '.data.lawyers | length')"
+# The roster is the one the mini-program catalog describes; ids match.
+check "lawyers list is seeded" 12 "$(call GET /v1/lawyers >/dev/null; jqv '.data.lawyers | length')"
+check "lawyers advertise a next free slot" 12 "$(jqv '[.data.lawyers[] | select(.next_start_ms > 0)] | length')"
+check "summary counts the roster" 12 "$(call GET /v1/slots/summary >/dev/null; jqv '.data.lawyers')"
+# 31 days, so the booking below (day +30) is inside the window.
+OPEN0=$(call GET "/v1/slots/summary?days=31" >/dev/null; jqv '.data.open_slots')
+[ "$OPEN0" -gt 0 ] || die "summary reports no open slots at all"
 
 DAY=$(date -d '+30 days' +%F)
-check "unknown lawyer is 404" 404 "$(call GET "/v1/slots?lawyer_id=L9&date=$DAY" - "$TOKEN_A" >/dev/null; echo 404)"
+check "unknown lawyer is 404" 404 "$(call GET "/v1/slots?lawyer_id=L9&date=$DAY" - "$TOKEN_A")"
 
-code=$(call GET "/v1/slots?lawyer_id=L1&date=$DAY")
+code=$(call GET "/v1/slots?lawyer_id=L1001&date=$DAY")
 check "slot grid answers" 200 "$code"
 check "slot grid holds nine hourly offers" 9 "$(jqv '.data.slots | length')"
 SLOT=$(jqv '[.data.slots[] | select(.status == "free")][0].start_ms')
 [ "$SLOT" != "null" ] || die "no free slot in the grid"
 
-bad_phone=$(printf '{"lawyer_id":"L1","start_ms":%s,"contact_name":"张先生","contact_phone":"123","note":""}' "$SLOT")
+bad_phone=$(printf '{"lawyer_id":"L1001","mode":"online","start_ms":%s,"contact_name":"张先生","contact_phone":"123","note":""}' "$SLOT")
 check "bad phone is rejected" 400 "$(call POST /v1/appointments "$bad_phone")"
 
-book_a=$(printf '{"lawyer_id":"L1","start_ms":%s,"contact_name":"张先生","contact_phone":"13800000000","note":"合同咨询"}' "$SLOT")
+book_a=$(printf '{"lawyer_id":"L1001","mode":"online","start_ms":%s,"contact_name":"张先生","contact_phone":"13800000000","note":"合同咨询"}' "$SLOT")
 check "missing idempotency key is rejected" 400 "$(call POST /v1/appointments "$book_a")"
 code=$(call POST /v1/appointments "$book_a" "$TOKEN_A" "Idempotency-Key: k-a1")
 check "first booking is 201" 201 "$code"
 APT=$(jqv .data.appointment.id)
 check "booking records the slot" "$SLOT" "$(jqv .data.appointment.start_ms)"
 check "booking has a generated text id" "ap_" "$(printf '%s' "$APT" | cut -c1-3)"
+check "booking keeps the chosen mode" "online" "$(jqv .data.appointment.mode)"
+# One booking removes exactly one open slot from the summary. The window is a
+# few seconds, so it stays inside one slot boundary.
+check "summary loses the booked slot" "$((OPEN0 - 1))" "$(call GET "/v1/slots/summary?days=31" >/dev/null; jqv '.data.open_slots')"
 
 call POST /v1/appointments "$book_a" "$TOKEN_A" "Idempotency-Key: k-a1" >/dev/null
 check "replay returns the same row" "$APT" "$(jqv .data.appointment.id)"
 if header_has "idempotent-replay" "true"; then check "replay is marked in a header" yes yes; else check "replay is marked in a header" yes no; fi
 
-book_a_other=$(printf '{"lawyer_id":"L1","start_ms":%s,"contact_name":"张先生","contact_phone":"13800000000","note":"改期"}' "$SLOT")
+book_a_other=$(printf '{"lawyer_id":"L1001","mode":"online","start_ms":%s,"contact_name":"张先生","contact_phone":"13800000000","note":"改期"}' "$SLOT")
 code=$(call POST /v1/appointments "$book_a_other" "$TOKEN_A" "Idempotency-Key: k-a1")
 check "key reuse with another payload is 409" 409 "$code"
 check "key reuse reports IDEMPOTENT_CONFLICT" IDEMPOTENT_CONFLICT "$(jqv .error.code)"
 
-book_b=$(printf '{"lawyer_id":"L1","start_ms":%s,"contact_name":"李女士","contact_phone":"13900000000","note":""}' "$SLOT")
+book_b=$(printf '{"lawyer_id":"L1001","mode":"onsite","start_ms":%s,"contact_name":"李女士","contact_phone":"13900000000","note":""}' "$SLOT")
 code=$(call POST /v1/appointments "$book_b" "$TOKEN_B" "Idempotency-Key: k-b1")
 check "second user on the same slot is 409" 409 "$code"
 check "slot collision reports SLOT_TAKEN" SLOT_TAKEN "$(jqv .error.code)"
 
-call GET "/v1/slots?lawyer_id=L1&date=$DAY" >/dev/null
+call GET "/v1/slots?lawyer_id=L1001&date=$DAY" >/dev/null
 check "the slot now reads taken" "taken" "$(jqv "[.data.slots[] | select(.start_ms == $SLOT)][0].status")"
 
 check "the owner sees one appointment" 1 "$(call GET /v1/appointments >/dev/null; jqv '.data.appointments | length')"
@@ -223,7 +233,7 @@ code=$(call POST "/v1/appointments/$APT/cancel")
 check "cancelling twice is fine" 200 "$code"
 check "the second cancel is idempotent" "true" "$(jqv .data.idempotent)"
 
-call GET "/v1/slots?lawyer_id=L1&date=$DAY" >/dev/null
+call GET "/v1/slots?lawyer_id=L1001&date=$DAY" >/dev/null
 check "cancel frees the slot" "free" "$(jqv "[.data.slots[] | select(.start_ms == $SLOT)][0].status")"
 
 code=$(call POST /v1/appointments "$book_a" "$TOKEN_A" "Idempotency-Key: k-a1")
@@ -237,10 +247,10 @@ check "two bookings wrote two audit rows" 2 "$(db_scalar "SELECT COUNT(*) FROM a
 check "one cancel wrote one audit row" 1 "$(db_scalar "SELECT COUNT(*) FROM audit_events WHERE kind = 'cancelled'")"
 
 # Six clients race for one slot. The partial unique index decides, not the app.
-call GET "/v1/slots?lawyer_id=L1&date=$DAY" >/dev/null
+call GET "/v1/slots?lawyer_id=L1001&date=$DAY" >/dev/null
 SLOT2=$(jqv '[.data.slots[] | select(.status == "free")][0].start_ms')
 [ "$SLOT2" != "null" ] || die "no second free slot in the grid"
-race_body=$(printf '{"lawyer_id":"L1","start_ms":%s,"contact_name":"并发","contact_phone":"13700000000","note":"race"}' "$SLOT2")
+race_body=$(printf '{"lawyer_id":"L1001","mode":"onsite","start_ms":%s,"contact_name":"并发","contact_phone":"13700000000","note":"race"}' "$SLOT2")
 race_pids=()
 for i in 1 2 3 4 5 6; do
   (
