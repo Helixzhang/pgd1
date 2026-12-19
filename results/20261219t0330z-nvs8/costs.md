@@ -1,4 +1,10 @@
-# Cost model (Workers Paid, one account)
+# Cost model (one account)
+
+> Plan gate: the account measured in this run is **Workers Free** — the Containers API answers
+> "Deploying containers requires the Workers Paid plan" (see `plan-check.md`). Everything below
+> prices the Paid target, because that is what Containers and the higher D1 quotas require.
+> On Free there is no subscription fee, Containers are unavailable, and D1 is capped at
+> 5M rows read/day, 100k rows written/day, 5 GB storage and 10 databases.
 
 Rates retrieved 2026-12-19 from:
 - D1: rows read 25B/mo included then $0.001/M; rows written 50M/mo then $1.00/M; storage 5 GB then $0.75/GB-mo; 100k databases included.

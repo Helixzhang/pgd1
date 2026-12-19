@@ -2,7 +2,7 @@
 
 **采用 A（`cnb.cool/114514n/D1Driver` v0.4.0，MIT）做 D1 驱动，并配一层 Repository 封装：业务层拿不到 `*gorm.DB`，禁用 `db.Transaction`，原子多写走 `d1sql.Client.Batch`，主键用 TEXT，业务数值限制在 2^53 内。D1 只承载 Demo 的低频 CRUD；签约后回到 PostgreSQL。B（go-d1）留作对照，不选；C（intmian）无许可证，不采用；不做 pgd1 代理或 PG Wire Protocol。**
 
-证据已覆盖 T0/P、T1、T2A、T2B 四条真实链路；T3（Containers）未做：`wrangler containers list` 在当前 Token 下返回 Authentication error，属权限/资格缺口，不是代码问题。
+证据已覆盖 T0/P、T1、T2A、T2B 四条真实链路；T3（Containers）无法进行：账号在 Workers Free 套餐，Containers 的 API 明确要求 Workers Paid（证据见 `plan-check.md`）。这不是 Token 权限问题——加权限也解不开，只有升级套餐（付费动作）才可以，按任务书需你授权。
 
 ## 实际跑到哪
 
@@ -12,7 +12,7 @@
 | T1 | Go 客户端 → 已部署 Worker → 原生 `env.DB` Binding → 真实 D1 | 交叉写入/读回 4 项全 true，未授权访问 401 | `remote-nonce.jsonl` |
 | T2A | Go → A 驱动 REST → 真实 D1 | 12 PASS；F05/TX1/TX2 FAIL；F13 单独 PASS | `cases-A-d1driver-remote.jsonl`、`cases-A-remote-f13.jsonl` |
 | T2B | Go → B 驱动 → 加固代理 Worker → Binding → 真实 D1 | 11 PASS；F04/F05/F07 FAIL；TX4 UNSUPPORTED；F13 单独 PASS | `cases-B-go-d1-remote.jsonl`、`cases-B-remote-f13.jsonl` |
-| T3 | 容器链路 | 未做：Token 无 Containers 权限 | — |
+| T3 | 容器链路 | 未做：账号为 Workers Free，Containers 需 Paid 套餐 | `plan-check.md` |
 | P | 真实 D1 → PostgreSQL，重跑业务 | 3 预约 + 2 律师逐字段一致；F09 在 PG 上重跑 PASS | `d1-dump-remote.jsonl`、`cases-pg-after-migration.jsonl` |
 
 交叉验证（同一次运行，全部 `ok:true`）：`wrangler 写 → T1 Binding 读`、`T1 写 → wrangler 读`、
@@ -74,3 +74,20 @@
 2. 提交二：`dialector.Translate` 补齐 UNIQUE/FOREIGN KEY/NOT NULL/CHECK 的映射，用 F07 的六类约束做回归。
 3. 提交三：`Config` 增加 `MaxSafeInt` 校验，超范围在绑定阶段返回错误而不是交给 JSON 信道。
 工作量约 1–2 人日，回归集就是本仓库的 F01–F13。
+
+## 套餐事实改变了部署形态的选择
+
+查询 Containers 接口时账号返回：`Deploying containers requires the Workers Paid plan`（原文与
+脱敏命令见 `plan-check.md`）。`wrangler whoami` 只列出一个账号，计费接口因 Token 无 billing 权限
+读不到，但错误信息已经足够确定套餐为 **Workers Free**。
+
+这带来两个直接结论：
+
+1. **容器路线（在 Cloudflare 里跑原始 Go 进程）当前不可用**，只有升级到 Paid（每月最低 $5，属于
+   付费动作）才能启用；本轮按任务书不自动升配，T3 因此停在"未测"，不是"失败"。
+2. **Demo 阶段本来不需要容器**。T1 已经证明 Worker + D1 在 Free 套餐上完整可用：写入、读回、
+   隔离、鉴权、事务拒绝、批量原子性都能跑；把 Go 业务编译成 Worker 或改走 REST 驱动即可，
+   不需要把 Go 进程装进容器。容器只在"原样保留 Go/GORM 服务端进程"时才必要。
+
+Free 套餐的 D1 配额（本轮实测用量远低于此）：每天 500 万行读、10 万行写、总量 5 GB 存储、10 个库。
+
