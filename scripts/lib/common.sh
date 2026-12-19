@@ -7,6 +7,12 @@ export PATH="${NODE_BIN_DIR:-$HOME/.nvm/versions/node/v24.22.3/bin}:/usr/local/b
 WRANGLER=(node "$ROOT/node_modules/wrangler/bin/wrangler.js")
 GO_ENV=(GOPROXY=https://goproxy.cn GOSUMDB=sum.golang.org GOFLAGS=-mod=mod GOTOOLCHAIN=go1.27.5)
 RUN_ID=${RUN_ID:-$(sed -n 's/^run_id=//p' "$ROOT/state/run_id.env" 2>/dev/null || true)}
+if [ -f "$ROOT/state/cloudflare.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$ROOT/state/cloudflare.env"
+  set +a
+fi
 STATE="$ROOT/state"
 RESULTS="$ROOT/results/$RUN_ID"
 PG_DSN=${PG_DSN:-host=127.0.0.1 port=55432 user=postgres password=pgd1lab dbname=pgd1 sslmode=disable}

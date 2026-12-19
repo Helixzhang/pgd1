@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates isolated D1 A/B and deploys the T1 baseline plus the hardened go-d1 proxy.
-# Requires an authenticated wrangler session and an explicit RUN_ID.
+# Requires an authorized Cloudflare token/session and an explicit RUN_ID.
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
 need_run_id
@@ -11,18 +11,23 @@ PREFIX="pgd1-$RUN_ID"
 mkdir -p "$STATE"
 umask 077
 
-create_db() {
+ensure_db() {
   local name=$1 out uuid
-  out=$("${WRANGLER[@]}" d1 create "$name" --location apac --json 2>"$STATE/d1-create-$name.err") || {
+  uuid=$("${WRANGLER[@]}" d1 list --json 2>/dev/null | jq -r --arg n "$name" '.[] | select(.name==$n) | .uuid' | head -1)
+  if [ -n "$uuid" ]; then
+    printf '%s' "$uuid"
+    return 0
+  fi
+  out=$("${WRANGLER[@]}" d1 create "$name" --location apac 2>"$STATE/d1-create-$name.err") || {
     die "d1 create $name failed: see $STATE/d1-create-$name.err"
   }
-  uuid=$(printf '%s' "$out" | jq -r '.. | .uuid? // empty' | head -1)
+  uuid=$(printf '%s' "$out" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1)
   [ -n "$uuid" ] || die "no uuid in d1 create output"
   printf '%s' "$uuid"
 }
 
-UUID_A=$(create_db "$PREFIX-a")
-UUID_B=$(create_db "$PREFIX-b")
+UUID_A=$(ensure_db "$PREFIX-a")
+UUID_B=$(ensure_db "$PREFIX-b")
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 cat > "$STATE/resources.json" <<JSON
@@ -51,7 +56,6 @@ sed -e "s|__WORKER_NAME__|$PROXY_NAME|" -e "s|__D1_NAME__|$PREFIX-b|" -e "s|__D1
 T1_TOKEN=$(openssl rand -hex 24)
 CLIENT_ID="pgd1-client-$RUN_ID"
 CLIENT_SECRET=$(openssl rand -hex 24)
-umask 077
 cat > "$STATE/secrets.env" <<ENV
 T1_TOKEN=$T1_TOKEN
 CF_ACCESS_CLIENT_ID=$CLIENT_ID

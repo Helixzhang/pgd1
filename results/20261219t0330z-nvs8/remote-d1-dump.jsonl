@@ -1,0 +1,5 @@
+{"Table":"lawyers","Values":["L1","李律师","F1",1]}
+{"Table":"lawyers","Values":["L2","王律师","F2",1]}
+{"Table":"appointments","Values":["a-7cd1b2a1f199","L1","u-753f5971",1809565200000,"cancelled","idem-6802cd697f87","p1"]}
+{"Table":"appointments","Values":["a-52087628711d","L1","u-753f5971",1809565200000,"confirmed","rebook-06c35b","p3"]}
+{"Table":"appointments","Values":["a-e572513c56d7","L2","u-other",1809565200000,"confirmed","other-092e8e","p4"]}
