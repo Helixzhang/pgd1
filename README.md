@@ -27,6 +27,7 @@ values below 2^53 — for low-frequency demos, and return to PostgreSQL for the 
 | `worker/t3-container` | Go container image + DO/WorkerEntrypoint variant (deployable on a Paid account) |
 | `worker/t3-gateway` | Local Worker that serves D1 to a container over HTTP |
 | `worker/t3-local` | Container test client (`check.py`) |
+| `AGENTS.md` | Rules for agents: the decision, D1 constraints, how to verify |
 | `ci/golden/` | Recorded case statuses per candidate, see its README |
 | `scripts/` | preflight, local, ci-assert, provision, remote-smoke, functional, bench, migrate-check, t3-local, t3-cloud, t3-verify, report, cleanup |
 
