@@ -19,7 +19,13 @@ case "$TARGET" in
 esac
 
 API_PORT=${API_PORT:-18080}
-BASE="http://127.0.0.1:$API_PORT"
+# SMOKE_BASE_URL drives an already deployed instance (scripts/backend-cloud.sh)
+# with the same assertions; unset means start one locally on API_PORT.
+BASE=${SMOKE_BASE_URL:-http://127.0.0.1:$API_PORT}
+BASE=${BASE%/}
+REMOTE=0
+[ -z "${SMOKE_BASE_URL:-}" ] || REMOTE=1
+SMOKE_D1_NAME=${SMOKE_D1_NAME:-}
 D1_PORT=${D1_PORT:-8788}
 D1_URL="http://127.0.0.1:$D1_PORT"
 D1_ACCOUNT=local
@@ -29,12 +35,11 @@ PERSIST="$ROOT/worker/lab-d1/.wrangler-smoke"
 PG_APP_DB=pgd1_app
 PG_APP_DSN="host=127.0.0.1 port=55432 user=postgres password=pgd1lab dbname=$PG_APP_DB sslmode=disable"
 
-TOKEN_A=smoke-token-a
-TOKEN_B=smoke-token-b
-APP_TOKENS="$TOKEN_A:u-a,$TOKEN_B:u-b"
-for i in 1 2 3 4 5 6; do
-  APP_TOKENS="$APP_TOKENS,smoke-token-c$i:u-c$i"
-done
+# shellcheck source=lib/backend-tokens.sh
+. "$(dirname "$0")/lib/backend-tokens.sh"
+TOKEN_A=$BACKEND_TOKEN_A
+TOKEN_B=$BACKEND_TOKEN_B
+APP_TOKENS=$APP_TOKENS_SPEC
 
 BODY=$(mktemp)
 HEADERS=$(mktemp)
@@ -80,7 +85,10 @@ header_has() { grep -qi "^$1: $2" "$HEADERS"; }
 # db_scalar runs one query straight against the backend, bypassing the service,
 # so the assertions below are about what the database holds.
 db_scalar() {
-  if [ "$TARGET" = d1 ]; then
+  if [ "$TARGET" = d1 ] && [ "$REMOTE" -eq 1 ] && [ -n "$SMOKE_D1_NAME" ]; then
+    "${WRANGLER[@]}" d1 execute "$SMOKE_D1_NAME" --remote --json --command "$1" 2>/dev/null |
+      jq -r '.[0].results[0] | to_entries[0].value'
+  elif [ "$TARGET" = d1 ]; then
     # The shim answers with the same envelope as Cloudflare's /raw endpoint:
     # {success, errors, result:[{success, results:{columns, rows}}]}.
     curl -s -m 15 --connect-timeout 5 -X POST "$D1_URL/accounts/$D1_ACCOUNT/d1/database/$D1_DB/raw" \
@@ -93,10 +101,23 @@ db_scalar() {
 
 # --- dependencies ------------------------------------------------------
 
+serving() { curl -sf -m 1 "$1/healthz" >/dev/null 2>&1; }
+
+if [ "$REMOTE" -eq 1 ]; then
+  # A deployed instance: nothing to build or start. The first request after a
+  # deploy may still be pulling the image, so this one waits longer than the
+  # assertions do, and a wrong backend is a hard error rather than a FAIL count.
+  [ "$TARGET" = d1 ] || die "SMOKE_BASE_URL only drives the d1 backend"
+  echo "== remote $BASE (audit source: ${SMOKE_D1_NAME:-local d1 at $D1_URL})"
+  code=$(curl -s -o "$BODY" -m 180 -w '%{http_code}' "$BASE/readyz" || true)
+  [ "$code" = 200 ] || die "$BASE/readyz answered $code: $(head -c 200 "$BODY" 2>/dev/null)"
+  served=$(jq -r '.data.backend' <"$BODY")
+  [ "$served" = "$TARGET" ] || die "$BASE answers backend=$served, expected $TARGET"
+else
+
 # Refuse to test a process this script did not start. A leftover server would
 # answer readiness and every assertion below, producing a verdict about the
 # wrong backend and the wrong database.
-serving() { curl -sf -m 1 "$1/healthz" >/dev/null 2>&1; }
 serving "$BASE" && die "something already serves $BASE (API_PORT=$API_PORT): stop it or pick another port"
 if [ "$TARGET" = d1 ]; then
   serving "$D1_URL" && die "something already serves $D1_URL (D1_PORT=$D1_PORT): stop it or pick another port"
@@ -143,6 +164,7 @@ done
 [ "$ready" -eq 1 ] || die "backend did not become ready, see $STATE/backend-smoke-$TARGET.log"
 served=$(curl -s -m 5 "$BASE/readyz" | jq -r '.data.backend')
 [ "$served" = "$TARGET" ] || die "$BASE answers backend=$served, expected $TARGET, see $STATE/backend-smoke-$TARGET.log"
+fi
 
 # --- assertions --------------------------------------------------------
 
@@ -223,7 +245,7 @@ race_pids=()
 for i in 1 2 3 4 5 6; do
   (
     curl -s -m 15 --connect-timeout 5 -o /dev/null -w '%{http_code}' -X POST "$BASE/v1/appointments" \
-      -H "Authorization: Bearer smoke-token-c$i" -H 'Content-Type: application/json' \
+      -H "Authorization: Bearer $BACKEND_RACE_TOKEN" -H 'Content-Type: application/json' \
       -H "Idempotency-Key: race-$i" -d "$race_body" >"$TMPD/$i"
   ) &
   race_pids+=($!)
