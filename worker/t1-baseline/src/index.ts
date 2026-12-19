@@ -28,8 +28,8 @@ export default {
 
     try {
       if (url.pathname === "/meta") {
-        const v = await env.DB.prepare("SELECT sqlite_version() AS engine").first();
-        return json({ engine: v });
+        const v = await env.DB.prepare("SELECT 1 AS one").first();
+        return json({ ok: v?.one === 1 });
       }
       if (url.pathname === "/control") {
         if (req.method === "POST") {

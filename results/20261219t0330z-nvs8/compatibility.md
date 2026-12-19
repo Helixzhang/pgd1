@@ -32,3 +32,23 @@ Remote Cloudflare runs are not yet authorized (see cleanup.md / checkpoint).
 F01-F11, TX1-TX5 pass on PostgreSQL 16 (TX4 is D1-specific and SKIPped). F14: 3 appointments and
 2 lawyers exported from D1 in fixed column order and imported into an empty PostgreSQL database;
 row-for-row equal, and F09 passes again after the load.
+
+## Remote transport (new)
+
+- `*.workers.dev` is unreachable from this host: DNS resolves the T1 host to
+  `2a03:2880:f10d:183:face:b00c:0:25de` (unrelated IPv6 range), `https://workers.dev` times out,
+  forced Cloudflare IPv4 under SNI fails, and DoH to cloudflare-dns.com is reset. Recorded in
+  `t1-dns.txt`. This is network reachability, not worker failure: both workers deployed
+  successfully and were deleted only after evidence capture.
+- `api.cloudflare.com` IS reachable, which is why T2A (REST) and `wrangler d1 execute --remote`
+  work from this host.
+- Local workerd rejects `sqlite_version()`: "not authorized to use function: sqlite_version".
+  The T1 baseline uses `SELECT 1` instead.
+
+## T1 worker logic, validated locally (workerd + local D1)
+
+- `/healthz` 200; `/meta` ok; `/control` put/get round-trip; `/book` inserts and returns
+  `inserted=true`; `/active` counts one; `/batch` with a zero-row UPDATE and an INSERT returns
+  `batch_error=null, rows=1`; FK violations surface as D1_ERROR.
+- /active latency on the local binding: n=20, p50 21.7 ms, p95 34.0 ms (not an edge measurement).
+
