@@ -117,6 +117,10 @@ client --https--> Worker --DurableObject--> container :8080 (这个 Go 服务)
 - `backend-cloud.sh verify` 复用 `backend-smoke.sh`:`SMOKE_BASE_URL` 指向线上 URL,
   `SMOKE_D1_NAME` 让审计计数改走 `wrangler d1 execute --remote`。断言不重写第二份。
 - 应用令牌只有一处定义:`scripts/lib/backend-tokens.sh`,本地与云端用同一组 principal。
+- 客户端该用哪个地址:`BACKEND_PUBLIC_URL=https://<你的域名> ./scripts/backend-cloud.sh deploy`。
+  绑了自定义域名就走它,并把它写进 `state/miniprogram.env`、也用它对 `verify` 跑断言。
+  为什么要绑:大陆链路对 SNI 以 `workers.dev` 结尾的握手直接 RST(实测同一边缘 IP,
+  换成别的 SNI 就能握手),自定义域名绕过的是这一层;微信的备案白名单是另一回事。
 - 成本:一个 Lite 容器 0.0625 vCPU / 256 MiB,`INACTIVITY_MS=30000` 后自动休眠,
   按秒计费;不删就一直留在账户里,收尾用 `cleanup`。
 - 演示库不做原地 ALTER:`migrations/*.sql` 只在表不存在时建表。改 schema 后必须

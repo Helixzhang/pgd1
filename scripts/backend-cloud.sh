@@ -10,6 +10,12 @@
 #
 # Cloud run: needs the Workers Paid plan for Containers, and
 # CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID from state/cloudflare.env.
+#
+# BACKEND_PUBLIC_URL names the host clients should use when it is not the
+# *.workers.dev one (a custom domain on the same Worker). That host is what the
+# mini-program is configured with, because mainland paths reset the TLS
+# handshake for SNI ending in workers.dev (measured: same edge IP, only the SNI
+# differs). verify() also runs against it.
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/backend-tokens.sh
@@ -38,7 +44,10 @@ cf_api() { # method path
     "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID$2"
 }
 
-url_of() { jq -r '.backend.url // empty' "$REC" 2>/dev/null || true; }
+# url_of is the host under test: the custom domain when one was recorded.
+url_of() {
+  jq -r '.backend.public_url // .backend.url // empty' "$REC" 2>/dev/null || true
+}
 
 # The container application is named "<worker>-containerapp"; its id is what the
 # Containers API needs in order to delete it, and the deploy output omits it.
@@ -102,7 +111,7 @@ secret_once() { # name
 }
 
 deploy() {
-  local uuid app url out rc d1_token mp_token app_tokens
+  local uuid app url public out rc d1_token mp_token app_tokens
   uuid=$(ensure_d1)
   echo "== d1 $DB uuid=$uuid"
   build_image
@@ -122,6 +131,8 @@ deploy() {
   [ "$rc" -eq 0 ] || { printf '%s\n' "$out" | tail -30; die "deploy failed (exit $rc)"; }
   url=$(printf '%s' "$out" | grep -oE 'https://[a-z0-9.-]+\.workers\.dev' | head -1)
   [ -n "$url" ] || { tail -30 "$STATE/deploy-backend.log"; die "no worker URL in deploy output"; }
+  public=${BACKEND_PUBLIC_URL:-$url}
+  public=${public%/}
 
   # Secrets reach the container through the Durable Object's env at start().
   printf '%s' "$app_tokens" | "${WRANGLER[@]}" secret put APP_TOKENS --config "$CFG" >/dev/null
@@ -129,13 +140,13 @@ deploy() {
 
   # wrangler derives the application name from the worker name.
   app=$(container_app_id)
-  jq -n --arg w "$WORKER" --arg db "$DB" --arg u "$uuid" --arg url "$url" --arg app "$app" \
-    --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{backend:{worker:$w,url:$url,d1_name:$db,d1_uuid:$u,container_id:$app,deployed_at:$ts}}' >"$REC"
+  jq -n --arg w "$WORKER" --arg db "$DB" --arg u "$uuid" --arg url "$url" --arg pub "$public" \
+    --arg app "$app" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{backend:{worker:$w,url:$url,public_url:$pub,d1_name:$db,d1_uuid:$u,container_id:$app,deployed_at:$ts}}' >"$REC"
   # What the mini-program needs, in its own file so nothing has to be copied by
   # hand. state/ is private and gitignored.
-  printf 'VITE_API_BASE_URL=%s\nVITE_API_TOKEN=%s\n' "$url" "$mp_token" >"$STATE/miniprogram.env"
-  echo "== deployed $url (mini-program env: $STATE/miniprogram.env)"
+  printf 'VITE_API_BASE_URL=%s\nVITE_API_TOKEN=%s\n' "$public" "$mp_token" >"$STATE/miniprogram.env"
+  echo "== deployed $url (clients: $public; mini-program env: $STATE/miniprogram.env)"
   verify
 }
 
