@@ -1,5 +1,10 @@
 # Plan check (why T3 stops here)
 
+> Superseded in part: this file records the plan gate as it stood earlier in the run. The account
+> was later moved to Workers Paid and T3 was deployed and verified on hosted Containers — see
+> `t3-cloud.md`. The API responses below are kept as the evidence for why T3 was skipped at the
+> time, not as a current statement about the account.
+
 Retrieved 2026-12-19 with the project token, account alias `authorized-test-account`.
 
 ```console

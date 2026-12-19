@@ -1,0 +1,21 @@
+{"status": "INFO", "detail": "gateway not exposed; container uses it internally", "case": "G_gateway_internal_only"}
+{"status": "PASS", "boot_id": "boot-bc0f1d1d8fa422f8", "ms": 824.7, "case": "F15a_container_health"}
+{"status": "PASS", "http": 201, "body": {"id": "ct-1", "inserted": true, "status": "created"}, "ms": 887.9, "case": "F15b_book"}
+{"status": "PASS", "body": {"active": 1}, "case": "F15c_slots_after_book"}
+{"status": "PASS", "body": {"conflict": "IDEMPOTENT_REPLAY", "id": "ct-1", "inserted": false, "status": "confirmed"}, "case": "F15d_idempotent_replay"}
+{"status": "PASS", "http": 409, "body": {"conflict": "IDEMPOTENT_CONFLICT", "id": "ct-1"}, "case": "F15e_idempotent_conflict"}
+{"status": "PASS", "http": 409, "body": {"conflict": "SLOT_TAKEN"}, "case": "F15f_slot_taken"}
+{"status": "PASS", "inserted": 1, "conflicts": 19, "active": 1, "codes": [201, 409], "case": "F15g_race_20"}
+{"status": "PASS", "body": {"changes": 0}, "case": "F15h_cancel_foreign"}
+{"status": "PASS", "body": {"changes": 1}, "case": "F15i_cancel_owner"}
+{"status": "PASS", "body": {"active": 0}, "case": "F15j_slot_freed"}
+{"status": "PASS", "http": 201, "body": {"id": "ct-3", "inserted": true, "status": "created"}, "case": "F15k_rebook_after_cancel"}
+{"status": "PASS", "n": 30, "p50": 926.9, "p95": 993.1, "max": 1011.5, "case": "F15l_latency"}
+{"status": "INFO", "detail": "counted from D1 by the caller after this script", "case": "F15m_row_total"}
+{"case":"F15m_row_total_d1","status":"PASS","rows":3}
+{"case":"F15o_egress","status":"INFO","error":"Get \"https://example.com\": dial tcp: lookup example.com on 1.1.1.1:53: no such host","reachable":false}
+{"case":"F15n_cold_start_1","status":"PASS","boot_id":"boot-783fb1cee5ba34e9","cold_first_response_ms":1117,"active_after":1}
+{"case":"F15n_cold_start_2","status":"PASS","boot_id":"boot-92e9d19f697bbe4e","cold_first_response_ms":1069,"active_after":1}
+{"case":"F15n_cold_start_3","status":"PASS","boot_id":"boot-ac85c304ebb9a0a7","cold_first_response_ms":1026,"active_after":1}
+{"case":"F15p_auth_401","status":"PASS","unauth":{"appointments":401,"slots":401,"meta":401,"post_appointments":401},"detail":"data routes reject requests without the caller token"}
+{"case":"F15q_healthz_public","status":"INFO","unauth_healthz":200,"detail":"/healthz is deliberately public; it starts the container but exposes only boot_id"}

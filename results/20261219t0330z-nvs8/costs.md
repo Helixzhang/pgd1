@@ -1,8 +1,8 @@
 # Cost model (one account)
 
-> Plan gate: the account measured in this run is **Workers Free** — the Containers API answers
-> "Deploying containers requires the Workers Paid plan" (see `plan-check.md`). Everything below
-> prices the Paid target, because that is what Containers and the higher D1 quotas require.
+> Plan gate: this run started on **Workers Free** — the Containers API answered "Deploying
+> containers requires the Workers Paid plan" (see `plan-check.md`). The account was moved to
+> Workers Paid later so T3 could run, so the numbers below price the plan that is now active.
 > On Free there is no subscription fee, Containers are unavailable, and D1 is capped at
 > 5M rows read/day, 100k rows written/day, 5 GB storage and 10 databases.
 
@@ -26,6 +26,26 @@ See `costs.csv`. Headlines:
 - Heavy model (5x sessions), 100 projects: about $20.86/month, dominated by Durable Object duration ($8.13) and CPU at the pessimistic max ($4.80).
 - One container polled 24/7 for a month: about $12.60 in usage on top of the $5 minimum.
 - Workers, D1 and R2 stay inside included quotas for all modelled sizes (10 MB D1 and 50 MB R2 per project; 100 requests/session).
+
+## Measured container usage (T3)
+
+One lite instance (0.0625 vCPU, 256 MiB, 2 GB disk) served the whole T3 stage. `t3-instances.json`
+shows a single instance alive from 06:45:54.669Z to 06:51:15.643Z — 321 s — then `state: stopped`,
+which is the platform applying its inactivity timeout rather than a crash.
+
+| Resource | Measured or estimated | Included (Paid) | Share |
+|---|---|---|---|
+| memory | 0.25 GiB x 1500 s = 0.10 GiB-h (~$0.001) | 25 GiB-h | 0.4% |
+| CPU | 0.0625 vCPU x 1500 s = 1.6 vCPU-min (~$0.002) | 375 vCPU-min | 0.4% |
+| disk | 2 GB x 1500 s = 0.8 GB-h (~$0.0002) | 200 GB-h | 0.4% |
+| Durable Object | 1500 s of a 256 MiB object = 375 GB-s | 400,000 GB-s | <0.1% |
+| D1 | ~40 statements, 3 rows stored | 25B reads, 50M writes | negligible |
+
+1500 s is the alive-time estimate for the whole stage (three cold-start rounds of roughly 150 s
+each plus the functional suite); only the 321 s window was observed directly, so treat the totals
+as ±50%. At list rates the whole overage is about **$0.003** — effectively zero next to the $5/month
+subscription Containers require. The expensive shape is a demo that keeps one lite container awake
+around the clock, already modelled as `abnormal_keepalive` in `costs.csv` (~$12.60/month).
 
 ## Unknowns and caveats
 

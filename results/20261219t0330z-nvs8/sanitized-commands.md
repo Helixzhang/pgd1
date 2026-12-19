@@ -44,3 +44,15 @@ LAB_API_URL=http://127.0.0.1:8801 LAB_ACCOUNT=… LAB_DB=… LAB_TOKEN=… PGD1_
 The gateway binds the docker bridge address (`docker network inspect bridge`), because the
 container reaches the host through it, and `check.py` installs an empty `ProxyHandler` so local
 traffic never takes the host HTTP proxy.
+
+## T3 on hosted Containers (Workers Paid required)
+
+```bash
+./scripts/t3-cloud.sh     # create D1 + deploy worker/container app; wrangler builds and pushes the image
+./scripts/t3-verify.sh    # functional suite, D1 row count from the caller, egress probe, three cold starts
+```
+
+Cold starts need the instance to go idle first: the script warms it with one request, then waits
+longer than `INACTIVITY_MS` with no traffic, checks `running` once, and times the next request.
+Polling `/_meta` re-arms the Durable Object and prevents the stop, so a stop-watching loop never
+fires — that is why the earlier loop-based version reported "instance never stopped".

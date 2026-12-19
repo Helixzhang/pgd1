@@ -4,7 +4,7 @@
   "compatibility_date": "2026-04-26",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "vars": { "APP_TOKEN": "local-container-token" },
+  "vars": { "INACTIVITY_MS": "60000" },
   "containers": [
     {
       "class_name": "ContainerApp",
