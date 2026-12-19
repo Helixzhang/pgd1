@@ -27,6 +27,7 @@ values below 2^53 — for low-frequency demos, and return to PostgreSQL for the 
 | `worker/t3-container` | Go container image + DO/WorkerEntrypoint variant (deployable on a Paid account) |
 | `worker/t3-gateway` | Local Worker that serves D1 to a container over HTTP |
 | `worker/t3-local` | Container test client (`check.py`) |
+| `backend/` | The service built on this verdict: one store, `BACKEND=d1\|pg`, same DDL (see `backend/README.md`) |
 | `AGENTS.md` | Rules for agents: the decision, D1 constraints, how to verify |
 | `ci/golden/` | Recorded case statuses per candidate, see its README |
 | `scripts/` | preflight, local, ci-assert, provision, remote-smoke, functional, bench, migrate-check, t3-local, t3-cloud, t3-verify, report, cleanup |
@@ -45,6 +46,10 @@ RUN_ID=$(date -u +%Y%m%dt%H%M%Sz) ./scripts/local.sh   # pg + workerd d1, driver
 ./scripts/t3-local.sh          # Docker container → local Worker → local D1
 ./scripts/t3-cloud.sh && ./scripts/t3-verify.sh   # hosted container (Workers Paid required)
 ./scripts/report.sh && ./scripts/cleanup.sh
+
+# the backend itself, offline, on either backend
+./scripts/backend-smoke.sh d1                        # workerd D1
+./scripts/backend-smoke.sh pg                        # PostgreSQL container
 ```
 
 Every stage reads its host-specific settings from the environment, so the same
