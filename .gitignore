@@ -12,5 +12,6 @@ state/
 node_modules/
 .wrangler/
 tmp/
+bin/
 *.log
 results/**/raw/

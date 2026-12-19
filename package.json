@@ -4,5 +4,9 @@
   "description": "Locked tooling for the pgd1 research harness",
   "devDependencies": {
     "wrangler": "4.176.0"
+  },
+  "allowScripts": {
+    "workerd@1.20261216.1": true,
+    "esbuild@0.28.2": true
   }
 }
