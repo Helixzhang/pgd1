@@ -72,6 +72,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /readyz", h.readyz)
 	mux.Handle("GET /v1/lawyers", h.auth(h.listLawyers))
 	mux.Handle("GET /v1/slots", h.auth(h.listSlots))
+	mux.Handle("GET /v1/slots/summary", h.auth(h.slotSummary))
 	mux.Handle("GET /v1/appointments", h.auth(h.listAppointments))
 	mux.Handle("POST /v1/appointments", h.auth(h.book))
 	mux.Handle("POST /v1/appointments/{id}/cancel", h.auth(h.cancelAppointment))

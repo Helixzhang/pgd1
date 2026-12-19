@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   user_id TEXT NOT NULL,
   start_ms BIGINT NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('confirmed','cancelled')),
+  mode TEXT NOT NULL CHECK(mode IN ('onsite','online')),
   idem_key TEXT NOT NULL,
   payload_hash TEXT NOT NULL,
   contact_name TEXT NOT NULL DEFAULT '',

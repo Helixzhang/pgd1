@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,11 +25,21 @@ var phonePattern = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
 // collide with anything a log or a header parser mangles.
 var idemKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 
+// Consultation modes. The appointments column constrains exactly these two.
+const (
+	ModeOnsite = "onsite"
+	ModeOnline = "online"
+)
+
 type lawyerDTO struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	FirmID string `json:"firm_id"`
 	Title  string `json:"title"`
+	// NextStartMS is the first free slot in the next week, or 0 when the whole
+	// window is booked. The client shows it as "next available", which it could
+	// otherwise only learn by asking for every day of every lawyer.
+	NextStartMS int64 `json:"next_start_ms"`
 }
 
 type slotDTO struct {
@@ -41,8 +52,10 @@ type appointmentDTO struct {
 	ID           string `json:"id"`
 	LawyerID     string `json:"lawyer_id"`
 	StartMS      int64  `json:"start_ms"`
+	EndMS        int64  `json:"end_ms"`
 	StartAt      string `json:"start_at"`
 	Status       string `json:"status"`
+	Mode         string `json:"mode"`
 	ContactName  string `json:"contact_name"`
 	ContactPhone string `json:"contact_phone"`
 	Note         string `json:"note"`
@@ -56,11 +69,15 @@ func toLawyerDTO(l store.Lawyer) lawyerDTO {
 
 func (h *handler) toAppointmentDTO(a store.Appointment) appointmentDTO {
 	return appointmentDTO{
-		ID:           a.ID,
-		LawyerID:     a.LawyerID,
-		StartMS:      a.StartMS,
+		ID:       a.ID,
+		LawyerID: a.LawyerID,
+		StartMS:  a.StartMS,
+		// Derived from the configured slot length: the stored row keeps the start,
+		// and one source for the length keeps the grid and the record consistent.
+		EndMS:        a.StartMS + int64(h.cfg.SlotMinutes)*60000,
 		StartAt:      time.UnixMilli(a.StartMS).In(h.cfg.Location).Format(time.RFC3339),
 		Status:       a.Status,
+		Mode:         a.Mode,
 		ContactName:  a.ContactName,
 		ContactPhone: a.ContactPhone,
 		Note:         a.Note,
@@ -84,9 +101,15 @@ func (h *handler) listLawyers(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, "list lawyers", err)
 		return
 	}
+	next, err := h.nextStarts(r.Context(), lawyers)
+	if err != nil {
+		h.internal(w, "next slots", err)
+		return
+	}
 	out := make([]lawyerDTO, len(lawyers))
 	for i, l := range lawyers {
 		out[i] = toLawyerDTO(l)
+		out[i].NextStartMS = next[l.ID]
 	}
 	ok(w, http.StatusOK, map[string]any{"lawyers": out})
 }
@@ -107,8 +130,7 @@ func (h *handler) listSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.cfg.Now()
-	localNow := now.In(h.cfg.Location)
-	today := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, h.cfg.Location)
+	today := h.localDayStart(now)
 	if day.Before(today) || day.After(today.AddDate(0, 0, h.cfg.BookWindowDays)) {
 		fail(w, http.StatusBadRequest, "DATE_OUT_OF_RANGE",
 			fmt.Sprintf("可选日期为今天起 %d 天内", h.cfg.BookWindowDays))
@@ -135,11 +157,9 @@ func (h *handler) listSlots(w http.ResponseWriter, r *http.Request) {
 		takenSet[ms] = struct{}{}
 	}
 	nowMS := now.UnixMilli()
-	openMin := h.cfg.SlotOpenHour * 60
-	closeMin := h.cfg.SlotCloseHour * 60
-	slots := make([]slotDTO, 0, (closeMin-openMin)/h.cfg.SlotMinutes)
-	for m := openMin; m < closeMin; m += h.cfg.SlotMinutes {
-		startMS := dayStart + int64(m)*60000
+	starts := h.gridStarts(dayStart)
+	slots := make([]slotDTO, 0, len(starts))
+	for _, startMS := range starts {
 		status := "free"
 		if _, busy := takenSet[startMS]; busy {
 			status = "taken"
@@ -148,7 +168,7 @@ func (h *handler) listSlots(w http.ResponseWriter, r *http.Request) {
 		}
 		slots = append(slots, slotDTO{
 			StartMS: startMS,
-			Label:   fmt.Sprintf("%02d:%02d", m/60, m%60),
+			Label:   time.UnixMilli(startMS).In(h.cfg.Location).Format("15:04"),
 			Status:  status,
 		})
 	}
@@ -160,11 +180,134 @@ func (h *handler) listSlots(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// --- GET /v1/slots/summary ---------------------------------------------
+
+// nextWindowDays is how far ahead the "next available" hint and the default
+// summary look. The grid is uniform across lawyers, so a summary is arithmetic
+// over one taken-set instead of one request per day per lawyer.
+const nextWindowDays = 7
+
+// localDayStart rounds t down to midnight in the grid's zone.
+func (h *handler) localDayStart(t time.Time) time.Time {
+	t = t.In(h.cfg.Location)
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, h.cfg.Location)
+}
+
+// gridStarts lists every slot start of one local day, in order.
+func (h *handler) gridStarts(dayStartMS int64) []int64 {
+	openMin := h.cfg.SlotOpenHour * 60
+	closeMin := h.cfg.SlotCloseHour * 60
+	starts := make([]int64, 0, (closeMin-openMin)/h.cfg.SlotMinutes)
+	for m := openMin; m < closeMin; m += h.cfg.SlotMinutes {
+		starts = append(starts, dayStartMS+int64(m)*60000)
+	}
+	return starts
+}
+
+// takenSet buckets confirmed slots by lawyer, so the grid loops stay in memory.
+func (h *handler) takenSet(ctx context.Context, fromMS, toMS int64) (map[string]map[int64]struct{}, error) {
+	taken, err := h.cfg.Store.TakenSlotsRange(ctx, fromMS, toMS)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]map[int64]struct{}, len(taken))
+	for _, slot := range taken {
+		byStart := set[slot.LawyerID]
+		if byStart == nil {
+			byStart = make(map[int64]struct{}, 4)
+			set[slot.LawyerID] = byStart
+		}
+		byStart[slot.StartMS] = struct{}{}
+	}
+	return set, nil
+}
+
+// nextStarts maps each lawyer to its first free slot in the next
+// nextWindowDays days. A lawyer with a full window is absent from the map.
+func (h *handler) nextStarts(ctx context.Context, lawyers []store.Lawyer) (map[string]int64, error) {
+	out := make(map[string]int64, len(lawyers))
+	if len(lawyers) == 0 {
+		return out, nil
+	}
+	now := h.cfg.Now()
+	today := h.localDayStart(now)
+	busy, err := h.takenSet(ctx, today.UnixMilli(), today.AddDate(0, 0, nextWindowDays).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	nowMS := now.UnixMilli()
+	for d := 0; d < nextWindowDays; d++ {
+		starts := h.gridStarts(today.AddDate(0, 0, d).UnixMilli())
+		for _, startMS := range starts {
+			if startMS <= nowMS {
+				continue
+			}
+			for _, lawyer := range lawyers {
+				if _, found := out[lawyer.ID]; found {
+					continue
+				}
+				if _, held := busy[lawyer.ID][startMS]; held {
+					continue
+				}
+				out[lawyer.ID] = startMS
+			}
+		}
+	}
+	return out, nil
+}
+
+func (h *handler) slotSummary(w http.ResponseWriter, r *http.Request) {
+	days := nextWindowDays
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > h.cfg.BookWindowDays {
+			fail(w, http.StatusBadRequest, "INVALID_REQUEST",
+				fmt.Sprintf("days 需为 1-%d 的整数", h.cfg.BookWindowDays))
+			return
+		}
+		days = n
+	}
+	lawyers, err := h.cfg.Store.Lawyers(r.Context(), strings.TrimSpace(r.URL.Query().Get("lawyer_id")))
+	if err != nil {
+		h.internal(w, "summary lawyers", err)
+		return
+	}
+	now := h.cfg.Now()
+	today := h.localDayStart(now)
+	busy, err := h.takenSet(r.Context(), today.UnixMilli(), today.AddDate(0, 0, days).UnixMilli())
+	if err != nil {
+		h.internal(w, "summary slots", err)
+		return
+	}
+	nowMS := now.UnixMilli()
+	open := 0
+	for d := 0; d < days; d++ {
+		for _, startMS := range h.gridStarts(today.AddDate(0, 0, d).UnixMilli()) {
+			if startMS <= nowMS {
+				continue
+			}
+			for _, lawyer := range lawyers {
+				if _, held := busy[lawyer.ID][startMS]; held {
+					continue
+				}
+				open++
+			}
+		}
+	}
+	ok(w, http.StatusOK, map[string]any{
+		"days":         days,
+		"lawyers":      len(lawyers),
+		"slot_minutes": h.cfg.SlotMinutes,
+		"open_slots":   open,
+	})
+}
+
 // --- POST /v1/appointments ---------------------------------------------
 
 type bookRequest struct {
 	LawyerID     string `json:"lawyer_id"`
 	StartMS      int64  `json:"start_ms"`
+	Mode         string `json:"mode"`
 	ContactName  string `json:"contact_name"`
 	ContactPhone string `json:"contact_phone"`
 	Note         string `json:"note"`
@@ -182,6 +325,11 @@ func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.LawyerID = strings.TrimSpace(req.LawyerID)
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	if req.Mode == "" {
+		// A client that predates the field gets the default the column declares.
+		req.Mode = ModeOnsite
+	}
 	req.ContactName = strings.TrimSpace(req.ContactName)
 	req.ContactPhone = strings.TrimSpace(req.ContactPhone)
 	req.Note = strings.TrimSpace(req.Note)
@@ -205,6 +353,7 @@ func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 		LawyerID:     req.LawyerID,
 		UserID:       userFrom(r.Context()),
 		StartMS:      req.StartMS,
+		Mode:         req.Mode,
 		IdemKey:      idemKey,
 		PayloadHash:  payloadHash(req),
 		ContactName:  req.ContactName,
@@ -245,6 +394,9 @@ func (h *handler) validateBooking(req bookRequest) string {
 	if req.StartMS <= 0 || req.StartMS > maxSafeInt {
 		return "start_ms 必须是 2^53 以内的正整数"
 	}
+	if req.Mode != ModeOnsite && req.Mode != ModeOnline {
+		return "mode 需为 onsite 或 online"
+	}
 	if req.ContactName == "" {
 		return "缺少 contact_name"
 	}
@@ -283,7 +435,7 @@ func (h *handler) validateBooking(req bookRequest) string {
 // payloadHash identifies what the client asked for, so a retry of the same
 // request is recognised and a different one reusing the key is not.
 func payloadHash(req bookRequest) string {
-	raw, err := json.Marshal([]any{req.LawyerID, req.StartMS, req.ContactName, req.ContactPhone, req.Note})
+	raw, err := json.Marshal([]any{req.LawyerID, req.StartMS, req.Mode, req.ContactName, req.ContactPhone, req.Note})
 	if err != nil {
 		// Marshalling a fixed shape of strings and an int cannot fail.
 		panic(err)

@@ -23,6 +23,7 @@ type Appointment struct {
 	UserID       string `gorm:"column:user_id"`
 	StartMS      int64  `gorm:"column:start_ms"`
 	Status       string `gorm:"column:status"`
+	Mode         string `gorm:"column:mode"`
 	IdemKey      string `gorm:"column:idem_key"`
 	PayloadHash  string `gorm:"column:payload_hash"`
 	ContactName  string `gorm:"column:contact_name"`
@@ -32,7 +33,7 @@ type Appointment struct {
 	UpdatedMS    int64  `gorm:"column:updated_ms"`
 }
 
-const appointmentColumns = `id,lawyer_id,user_id,start_ms,status,idem_key,payload_hash,contact_name,contact_phone,note,created_ms,updated_ms`
+const appointmentColumns = `id,lawyer_id,user_id,start_ms,status,mode,idem_key,payload_hash,contact_name,contact_phone,note,created_ms,updated_ms`
 
 // BookOutcome is what the database did, not what the client asked for.
 type BookOutcome string
@@ -65,6 +66,7 @@ type BookInput struct {
 	LawyerID     string
 	UserID       string
 	StartMS      int64
+	Mode         string
 	IdemKey      string
 	PayloadHash  string
 	ContactName  string
@@ -85,11 +87,11 @@ func (s *Store) Book(ctx context.Context, in BookInput) (Appointment, BookOutcom
 	err := s.batch(ctx, []Stmt{
 		{
 			SQL: `INSERT INTO appointments
- (id,lawyer_id,user_id,start_ms,status,idem_key,payload_hash,
+ (id,lawyer_id,user_id,start_ms,status,mode,idem_key,payload_hash,
   contact_name,contact_phone,note,created_ms,updated_ms)
-VALUES (?,?,?,?,'confirmed',?,?,?,?,?,?,?)
+VALUES (?,?,?,?,'confirmed',?,?,?,?,?,?,?,?)
 ON CONFLICT (lawyer_id,start_ms) WHERE status = 'confirmed' DO NOTHING`,
-			Args: []any{in.ID, in.LawyerID, in.UserID, in.StartMS, in.IdemKey, in.PayloadHash,
+			Args: []any{in.ID, in.LawyerID, in.UserID, in.StartMS, in.Mode, in.IdemKey, in.PayloadHash,
 				in.ContactName, in.ContactPhone, in.Note, in.NowMS, in.NowMS},
 		},
 		{
@@ -235,6 +237,28 @@ ORDER BY start_ms`,
 	out := make([]int64, len(rows))
 	for i, r := range rows {
 		out[i] = r.StartMS
+	}
+	return out, nil
+}
+
+// TakenSlot is one held slot, with the lawyer it belongs to.
+type TakenSlot struct {
+	LawyerID string `gorm:"column:lawyer_id"`
+	StartMS  int64  `gorm:"column:start_ms"`
+}
+
+// TakenSlotsRange lists every confirmed slot in [fromMS, toMS), across lawyers.
+// Callers bucket it in memory; the grid is small and one query beats one per day.
+func (s *Store) TakenSlotsRange(ctx context.Context, fromMS, toMS int64) ([]TakenSlot, error) {
+	var out []TakenSlot
+	err := s.scan(ctx, Stmt{
+		SQL: `SELECT lawyer_id, start_ms FROM appointments
+WHERE start_ms >= ? AND start_ms < ? AND status = 'confirmed'
+ORDER BY start_ms`,
+		Args: []any{fromMS, toMS},
+	}, &out)
+	if err != nil {
+		return nil, fmt.Errorf("taken slots range: %w", err)
 	}
 	return out, nil
 }
