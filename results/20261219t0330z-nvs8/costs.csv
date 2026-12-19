@@ -1,0 +1,8 @@
+model,projects,sessions_per_month,hours,memory_gibh,memory_over_cost_usd,disk_gbh,disk_over_cost_usd,cpu_vcpus_used,cpu_over_cost_usd,do_gbs,do_over_cost_usd,workers_over_cost_usd,d1_over_cost_usd,r2_over_cost_usd,base_usd,total_usd,assumptions
+light,10,4,23.33,5.83,0,46.67,0,5250,0,21000,0,0,0,0,5,5.00,"lite 1/16 vCPU, 0.25 GiB per instance; 4 sessions x 35 min; CPU at max 1/16 continuously"
+light,30,4,70.00,17.50,0,140.00,0,15750,0,63000,0,0,0,0,5,5.00,"same"
+light,100,4,233.33,58.33,0.30,466.67,0.067,52500,0.60,210000,0,0,0,0,5,5.97,"memory 33.33 GiB-h over, disk 266.67 GB-h over, CPU 30000 vCPU-s over"
+heavy,10,20,116.67,29.17,0.0375,233.33,0.0084,26250,0.075,105000,0,0,0,0,5,5.12,"5x sessions; CPU max assumption"
+heavy,30,20,350.00,87.50,0.5625,700.00,0.126,78750,1.125,315000,0,0,0,0,5,6.81,"same"
+heavy,100,20,1166.67,291.67,2.40,2333.33,0.5376,262500,4.80,1050000,8.125,0,0,0,5,20.86,"DO duration over 400k GB-s dominates"
+abnormal_keepalive,1,720h,720.00,180.00,1.395,1440.00,0.3125,162000,2.79,648000,3.10,0,0,0,5,12.60,"one Lite instance polled 24/7 whole month"

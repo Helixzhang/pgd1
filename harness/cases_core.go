@@ -376,7 +376,18 @@ func caseF07(ctx context.Context, b *Backend) Result {
 	err = b.DB.WithContext(ctx).Exec("INSERT INTO control (k, v) VALUES (?, NULL)", "null-"+RandHex(3)).Error
 	classes["not_null"] = errClass(err) + ": " + shortErr(err)
 
-	return OK("constraint errors are distinguishable", classes)
+	distinct := map[string]bool{}
+	for k, v := range classes {
+		if k == "seed_book" {
+			continue
+		}
+		distinct[v] = true
+	}
+	actual := map[string]any{"classes": classes, "distinct_classes": len(distinct)}
+	if len(distinct) < 4 {
+		return Bad("constraint errors are distinguishable", actual, "constraints collapse into one indistinguishable error")
+	}
+	return OK("constraint errors are distinguishable", actual)
 }
 
 func caseF08(ctx context.Context, b *Backend) Result {

@@ -3,6 +3,7 @@
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
 need_run_id
+unset PGD1_FAULT_PROXY
 mkdir -p "$RESULTS" "$ROOT/bin"
 
 docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || \
