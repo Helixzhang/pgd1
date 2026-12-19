@@ -9,7 +9,7 @@
 | 编号 | 路径 | 状态 | 证据 |
 |---|---|---|---|
 | T0 | Go → PostgreSQL 16 | 14 PASS, 2 SKIP | cases-baseline-pg.jsonl |
-| T1 | Worker → 原生 Binding → D1 | 已部署，BLOCKED：本机 `*.workers.dev` 不可达（t1-dns.txt）；本地 workerd 已验证 Worker 逻辑 | worker-before? 见 workers-before-cleanup.json |
+| T1 | Worker → 原生 Binding → D1 | 已部署，BLOCKED：本机 `*.workers.dev` 不可达（t1-dns.txt）；本地 workerd 已验证 Worker 逻辑 | workers-before-cleanup.json |
 | T2A | Go(A v0.4.0 REST) → 真实 D1 | 12 PASS；F05/TX1/TX2 FAIL；F13 单独 PASS | cases-A-d1driver-remote.jsonl, cases-A-remote-f13.jsonl |
 | T2B | Go(B) → 加固代理 → 真实 D1 | 代理已部署；BLOCKED，同一 workers.dev 不可达；协议在本地 shim 上已全量验证 | cases-B-go-d1-local.jsonl |
 | T3 | 容器 | 未做（网络 + 容器资格） | — |
