@@ -28,9 +28,10 @@ values below 2^53 — for low-frequency demos, and return to PostgreSQL for the 
 | `worker/t3-gateway` | Local Worker that serves D1 to a container over HTTP |
 | `worker/t3-local` | Container test client (`check.py`) |
 | `backend/` | The service built on this verdict: one store, `BACKEND=d1\|pg`, same DDL (see `backend/README.md`) |
+| `worker/t3-backend` | That same backend image behind a Durable Object, D1 reached through an intercepted WorkerEntrypoint |
 | `AGENTS.md` | Rules for agents: the decision, D1 constraints, how to verify |
 | `ci/golden/` | Recorded case statuses per candidate, see its README |
-| `scripts/` | preflight, local, ci-assert, provision, remote-smoke, functional, bench, migrate-check, t3-local, t3-cloud, t3-verify, report, cleanup |
+| `scripts/` | preflight, local, ci-assert, provision, remote-smoke, functional, bench, migrate-check, t3-local, t3-cloud, t3-verify, report, cleanup, backend-smoke, backend-cloud |
 
 ## Rerun
 
@@ -50,6 +51,10 @@ RUN_ID=$(date -u +%Y%m%dt%H%M%Sz) ./scripts/local.sh   # pg + workerd d1, driver
 # the backend itself, offline, on either backend
 ./scripts/backend-smoke.sh d1                        # workerd D1
 ./scripts/backend-smoke.sh pg                        # PostgreSQL container
+
+# the same backend on Cloudflare Containers (Workers Paid; cleanup removes it)
+./scripts/backend-cloud.sh deploy                    # build, deploy, verify
+./scripts/backend-cloud.sh cleanup
 ```
 
 Every stage reads its host-specific settings from the environment, so the same

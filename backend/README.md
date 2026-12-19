@@ -90,11 +90,45 @@ APP_TOKENS="dev-token:u-a" ../bin/pgd1-api
 | DDL 取 SQLite∩PostgreSQL 交集 | `migrations/d1.sql` ≡ `pg.sql`(`cmp` 校验);`ON CONFLICT (col) WHERE ... DO NOTHING` 两边都成立 |
 | 只有占位符风格可因方言不同 | `Bind()` 是唯一的方言分支 |
 
+## 部署到 Cloudflare Containers
+
+同一个二进制,不改写成 Worker:镜像里就是 `backend/cmd/server`,它继续用 driver A 的
+D1 REST 面,只是把 `D1_API_URL` 指到 `http://d1.internal`——由 Worker 的 `D1Gateway`
+(WorkerEntrypoint)在进程内拦截并转成真实的 D1 binding。容器 `enableInternet: false`,
+除这条拦截之外没有出网。
+
+```
+client --https--> Worker --DurableObject--> container :8080 (这个 Go 服务)
+                                            |  POST {D1_API_URL}/accounts/local/d1/database/d1/raw
+                                            v  interceptOutboundHttp("d1.internal")
+                                          D1Gateway --> D1 binding
+```
+
+```bash
+./scripts/backend-cloud.sh deploy    # 建 D1(apac)、构建镜像、部署、跑同一套断言
+./scripts/backend-cloud.sh verify    # 只重跑断言(会先清空预约表)
+./scripts/backend-cloud.sh cleanup   # 删 Worker、容器应用、D1
+```
+
+- 迁移与 seed 不由 `wrangler d1 execute` 代劳:容器启动时自己 `MIGRATE=1 SEED=1`,
+  走同一条 `/raw` 通路,所以 schema 在两条路径上是同一份文件。
+- `backend-cloud.sh verify` 复用 `backend-smoke.sh`:`SMOKE_BASE_URL` 指向线上 URL,
+  `SMOKE_D1_NAME` 让审计计数改走 `wrangler d1 execute --remote`。断言不重写第二份。
+- 应用令牌只有一处定义:`scripts/lib/backend-tokens.sh`,本地与云端用同一组 principal。
+- 成本:一个 Lite 容器 0.0625 vCPU / 256 MiB,`INACTIVITY_MS=30000` 后自动休眠,
+  按秒计费;不删就一直留在账户里,收尾用 `cleanup`。
+
 ## 验证
 
 ```bash
 ./scripts/backend-smoke.sh d1   # workerd D1
 ./scripts/backend-smoke.sh pg   # 容器里的 PostgreSQL
+```
+
+同一套断言也能打线上实例:
+
+```bash
+SMOKE_BASE_URL=https://<worker>.workers.dev SMOKE_D1_NAME=<d1-name> ./scripts/backend-smoke.sh d1
 ```
 
 断言覆盖:鉴权、时段网格、手机号校验、幂等重放与同键换载荷、时段独占、
