@@ -8,10 +8,12 @@ export PATH="${NODE_BIN_DIR:-$HOME/.nvm/versions/node/v24.22.3/bin}:/usr/local/b
 # This host reaches *.workers.dev only through its HTTP proxy, which lives in
 # /etc/environment and is therefore absent from non-login shells.
 LAB_PROXY=${LAB_PROXY:-http://192.168.88.103:7897}
-if [ -z "${HTTPS_PROXY:-}" ]; then
-  export http_proxy="$LAB_PROXY" https_proxy="$LAB_PROXY" HTTP_PROXY="$LAB_PROXY" HTTPS_PROXY="$LAB_PROXY"
-  export no_proxy="${no_proxy:-localhost,127.0.0.1,::1}" NO_PROXY="${no_proxy:-localhost,127.0.0.1,::1}"
-fi
+export http_proxy="${http_proxy:-$LAB_PROXY}" https_proxy="${https_proxy:-$LAB_PROXY}"
+export HTTP_PROXY="$http_proxy" HTTPS_PROXY="$https_proxy"
+# Loopback and the docker/LAN ranges must never take the proxy: the local
+# container reaches the gateway through the docker bridge address.
+lan="localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+export no_proxy="$lan" NO_PROXY="$lan"
 WRANGLER=(node "$ROOT/node_modules/wrangler/bin/wrangler.js")
 GO_ENV=(GOPROXY=https://goproxy.cn GOSUMDB=sum.golang.org GOFLAGS=-mod=mod GOTOOLCHAIN=go1.27.5)
 RUN_ID=${RUN_ID:-$(sed -n 's/^run_id=//p' "$ROOT/state/run_id.env" 2>/dev/null || true)}

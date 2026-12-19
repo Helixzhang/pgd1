@@ -1,0 +1,13 @@
+{
+  "name": "pgd1-t3-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-26",
+  "vars": { "APP_TOKEN": "local-container-token" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pgd1lab",
+      "database_id": "11111111-1111-1111-1111-111111111111"
+    }
+  ]
+}

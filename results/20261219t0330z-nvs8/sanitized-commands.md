@@ -34,3 +34,13 @@ LAB_API_URL=http://127.0.0.1:8801 LAB_ACCOUNT=… LAB_DB=… LAB_TOKEN=… PGD1_
   ./bin/lab-a --dsn=d1://env --schema="$PWD/migrations/d1.sql" --only=F13 \
     --candidate=A-d1driver --path=T2A-fault --db=A --remote
 ```
+
+## T3-local (container link without Cloudflare Containers)
+
+```bash
+./scripts/t3-local.sh    # builds worker/t3-container, starts worker/t3-gateway, runs check.py
+```
+
+The gateway binds the docker bridge address (`docker network inspect bridge`), because the
+container reaches the host through it, and `check.py` installs an empty `ProxyHandler` so local
+traffic never takes the host HTTP proxy.

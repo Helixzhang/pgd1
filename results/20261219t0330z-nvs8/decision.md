@@ -12,7 +12,7 @@
 | T1 | Go 客户端 → 已部署 Worker → 原生 `env.DB` Binding → 真实 D1 | 交叉写入/读回 4 项全 true，未授权访问 401 | `remote-nonce.jsonl` |
 | T2A | Go → A 驱动 REST → 真实 D1 | 12 PASS；F05/TX1/TX2 FAIL；F13 单独 PASS | `cases-A-d1driver-remote.jsonl`、`cases-A-remote-f13.jsonl` |
 | T2B | Go → B 驱动 → 加固代理 Worker → Binding → 真实 D1 | 11 PASS；F04/F05/F07 FAIL；TX4 UNSUPPORTED；F13 单独 PASS | `cases-B-go-d1-remote.jsonl`、`cases-B-remote-f13.jsonl` |
-| T3 | 容器链路 | 未做：账号为 Workers Free，Containers 需 Paid 套餐 | `plan-check.md` |
+| T3 | 容器链路 | 平台托管未做：Workers Free 无 Containers；本地等价拓扑已跑通（16/16 + 重启） | `plan-check.md`、`t3-local.md`、`t3-local.jsonl` |
 | P | 真实 D1 → PostgreSQL，重跑业务 | 3 预约 + 2 律师逐字段一致；F09 在 PG 上重跑 PASS | `d1-dump-remote.jsonl`、`cases-pg-after-migration.jsonl` |
 
 交叉验证（同一次运行，全部 `ok:true`）：`wrangler 写 → T1 Binding 读`、`T1 写 → wrangler 读`、
@@ -90,4 +90,22 @@
    不需要把 Go 进程装进容器。容器只在"原样保留 Go/GORM 服务端进程"时才必要。
 
 Free 套餐的 D1 配额（本轮实测用量远低于此）：每天 500 万行读、10 万行写、总量 5 GB 存储、10 个库。
+
+
+## 本地容器验证（T3-local）
+
+平台上跑不了，本地可以：真实 Docker 容器（同一份 Go 源码）+ 本地 Worker 网关（同一份
+`D1Gateway` 处理逻辑）+ workerd 本地 D1，拓扑与 Containers 的"容器 → 内部主机 → Worker →
+Binding"一致。结果 16/16 通过：网关拒绝无 token 请求（403）、拒绝非 SELECT/INSERT/UPDATE
+语句（400）、预约/幂等重放/幂等冲突/抢号/取消/再约全部符合预期、20 并发抢一个时段恰好 1 成功
+19 冲突、容器到 D1 的 p50 30.9 ms、p95 49.5 ms；`docker restart` 后 boot_id 变化而数据仍在。
+
+不能证明的部分必须说清楚：平台托管容器的镜像拉取、放置、`enableInternet:false` 的实际拦截、
+DO 生命周期与闲置休眠、真实冷启动时长与计费。上面第 6 行的重启是手动 `docker restart`，不是
+平台的休眠唤醒。详见 `t3-local.md`。
+
+另外记录一条工具事实：wrangler 4.176 的本地容器运行时在这台机器上起不来——镜像构建成功、
+egress 边车 `cloudflare/proxy-everything` 起来了，但应用容器始终没有被创建，`start()` 之后
+`getTcpPort()` 一直无人监听（lite/basic、开/关 internet、先注册 intercept 都试过），最终
+`container did not become ready`。所以本地验证改用 Docker 直跑。
 
