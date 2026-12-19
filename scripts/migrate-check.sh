@@ -14,10 +14,7 @@ DBNAME=${2:-pgd1_mig}
 DUMP="$RESULTS/d1-dump-$SRC.jsonl"
 PG_DSN="host=127.0.0.1 port=55432 user=postgres password=pgd1lab dbname=$DBNAME sslmode=disable"
 
-docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || \
-  docker run -d --name "$PG_CONTAINER" -e POSTGRES_PASSWORD=pgd1lab -e POSTGRES_DB=pgd1 \
-    -p 127.0.0.1:55432:5432 postgres:16-alpine >/dev/null
-docker exec "$PG_CONTAINER" pg_isready -U postgres >/dev/null
+ensure_pg
 
 # 1) produce business rows on the source, then export them
 if [ "$SRC" = remote ]; then

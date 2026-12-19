@@ -15,3 +15,6 @@ tmp/
 bin/
 *.log
 results/**/raw/
+# CI scratch and generated local runs
+/ci-out/
+results/local-*/

@@ -27,13 +27,17 @@ values below 2^53 — for low-frequency demos, and return to PostgreSQL for the 
 | `worker/t3-container` | Go container image + DO/WorkerEntrypoint variant (deployable on a Paid account) |
 | `worker/t3-gateway` | Local Worker that serves D1 to a container over HTTP |
 | `worker/t3-local` | Container test client (`check.py`) |
-| `scripts/` | preflight, local, provision, remote-smoke, functional, bench, migrate-check, t3-local, t3-cloud, t3-verify, report, cleanup |
+| `ci/golden/` | Recorded case statuses per candidate, see its README |
+| `scripts/` | preflight, local, ci-assert, provision, remote-smoke, functional, bench, migrate-check, t3-local, t3-cloud, t3-verify, report, cleanup |
 
 ## Rerun
 
 ```bash
 ./scripts/preflight.sh
-RUN_ID=$(sed -n 's/^run_id=//p' state/run_id.env) ./scripts/local.sh
+RUN_ID=$(date -u +%Y%m%dt%H%M%Sz) ./scripts/local.sh   # pg + workerd d1, drivers A and B
+./scripts/ci-assert.sh                               # statuses must equal ci/golden
+
+# cloud layers: need an account, see the table below
 ./scripts/provision.sh && ./scripts/remote-smoke.sh
 ./scripts/functional.sh && ./scripts/bench.sh
 ./scripts/migrate-check.sh remote pgd1_mig
@@ -42,7 +46,33 @@ RUN_ID=$(sed -n 's/^run_id=//p' state/run_id.env) ./scripts/local.sh
 ./scripts/report.sh && ./scripts/cleanup.sh
 ```
 
-Remote stages need `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` in `state/cloudflare.env`
-(Workers Scripts:Edit, D1:Edit, and a Paid plan for Containers). This host reaches
-`*.workers.dev` only through its HTTP proxy; `scripts/lib/common.sh` exports it and keeps
-loopback plus the docker/LAN ranges out of it. `state/` is private and never committed.
+Every stage reads its host-specific settings from the environment, so the same
+scripts run on a bare runner and on a workstation with a proxy:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `RUN_ID` | `local-<utc>` | evidence directory; cloud scripts refuse an auto id |
+| `LAB_PROXY` | unset = direct | outbound HTTP(S) proxy; `LAB_NO_PROXY` keeps loopback and LAN direct |
+| `NODE_BIN_DIR` | `PATH` | node install to prefer, must be >= 22 |
+| `PGD1_STATE`, `PGD1_RESULTS` | `state/`, `results/` | private state and evidence roots |
+| `GOPROXY`, `GOTOOLCHAIN` | `goproxy.cn,direct`, `go1.27.5` | module fetch and toolchain pin |
+| `PG_CONTAINER`, `PG_DSN`, `PG_WAIT_SECONDS` | `pgd1-pg`, localhost:55432, 60 | baseline PostgreSQL |
+
+`state/cloudflare.env` is loaded when present (private, gitignored). It holds
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and on a proxied host
+`LAB_PROXY` / `LAB_NO_PROXY`. CI has no such file: the job environment carries
+the same names, and absence of `LAB_PROXY` means a direct connection.
+
+## CI
+
+`.github/workflows/verify.yml` runs the offline layer on every push and pull
+request: `npm ci`, three `go build`s, `postgres:16-alpine` in docker,
+`wrangler dev` D1, then `scripts/ci-assert.sh`.
+
+The assertion is deliberately not "zero FAIL". D1 has platform limits that the
+harness records as failures (F05, TX1, TX2 on A; F04, F05, F07 on B), so the
+check is that the measured `case_id → status` mapping equals `ci/golden`, in
+both directions. See `ci/golden/README.md`.
+
+Cloud layers stay manual: they need a Cloudflare account, a Paid plan for
+Containers, and secrets a pull request from a fork cannot inherit.
